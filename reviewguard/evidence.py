@@ -1,6 +1,7 @@
 """登记来源独立且适用范围明确的评价资格证据。"""
 import json
 
+from . import relations
 from .contract import choice, encode, fields, fingerprint, key, number, require, sha, text
 
 
@@ -22,8 +23,6 @@ def submit(desk, actor, at, body):
     fields(body, ("id", "case", "review", "kind", "observed", "review_digest", "note"))
     id_value = key(body["id"], "证据")
     case, review = _candidate(desk, actor, body["case"], body["review"])
-    actor.independent(desk.shop(case["shop"])["organization"])
-    actor.independent(desk.member(case["opened_by"])["organization"])
     kind = choice(body["kind"], KINDS, "来源核验结论")
     observed = number(body["observed"], "核验时刻", review["observed"], at)
     note = text(body["note"], "来源核验依据")
@@ -44,6 +43,10 @@ def submit(desk, actor, at, body):
         require(existing["digest"] == stamp and existing["author"] == actor.id,
                 "conflict", "证据编号已被用于其他事实")
         return {"id": id_value, "digest": stamp, "replayed": True}
+    merchant = desk.shop(case["shop"])
+    opener_org = desk.member(case["opened_by"])["organization"]
+    relations.assert_independent(desk, actor, merchant["organization"], at, case["shop"], review["service"])
+    relations.assert_independent(desk, actor, opener_org, at, case["shop"], review["service"])
     require(case["status"] == "open" and at >= case["opened"], "state", "案件不能接受新证据")
     desk.change("INSERT INTO case_evidence VALUES (?,?,?,?,?,?,?,?,?,NULL)",
                 id_value, case["id"], review["id"], actor.id, observed, at, kind, encode(payload), stamp)
@@ -67,7 +70,7 @@ def withdraw(desk, actor, at, body):
 
 def active(desk, case, review, at):
     rows = desk.rows("""
-        SELECT e.*,m.organization,m.active
+        SELECT e.*,m.organization,m.active,m.shop AS member_shop
         FROM case_evidence e JOIN members m ON m.id=e.author
         WHERE e.case_id=? AND e.review=? AND e.recorded<=? AND e.withdrawn IS NULL
         ORDER BY e.recorded,e.id
@@ -78,8 +81,17 @@ def active(desk, case, review, at):
 def authorize_exclusion(desk, actor, case, review, at, evidence):
     snapshot = active(desk, case, review, at)
     accepted = [item for item in snapshot if item["digest"] == evidence and item["kind"] in NEGATIVE]
-    require(len(accepted) == 1 and accepted[0]["organization"] != actor.organization,
-            "evidence", "排除需要独立且仍有效的来源不合格证据")
+    require(len(accepted) == 1, "evidence", "排除需要独立且仍有效的来源不合格证据")
+    proof = accepted[0]
+    shop_id = desk.scalar("SELECT shop FROM cases WHERE id=?", case)
+    merchant_org = desk.shop(shop_id)["organization"]
+    service = desk.scalar("SELECT service FROM reviews WHERE id=?", review)
+    require(not relations.controlling_links(desk, proof["organization"], actor.organization,
+                                            at, shop_id, service),
+            "evidence", "排除证据组织与裁决人在该时点不独立")
+    require(not relations.controlling_links(desk, proof["organization"], merchant_org,
+                                            at, shop_id, service),
+            "evidence", "排除证据组织与商家在该时点不独立")
     require(not any(item["kind"] == "source-confirmed" for item in snapshot),
             "evidence", "仍有未收口的相反来源证据")
 

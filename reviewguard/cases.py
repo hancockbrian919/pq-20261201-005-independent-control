@@ -1,7 +1,7 @@
 """从检测线索、安全核查及申诉形成有边界的裁决。"""
 import json
 
-from . import assess, effects, evidence, rules
+from . import assess, effects, evidence, relations, rules
 from .contract import array, choice, encode, fields, fingerprint, key, keys, number, require, sha, text
 
 
@@ -16,7 +16,7 @@ def open_case(desk, actor, at, body):
     id_value = key(body["id"], "案件")
     merchant = desk.shop(body["shop"])
     actor.scope(merchant["id"])
-    actor.independent(merchant["organization"])
+    relations.assert_independent(desk, actor, merchant["organization"], at, merchant["id"])
     rule = rules.latest(desk, at)
     proposed = keys(body["reviews"], "复核评价", 1, rule["max_case_reviews"])
     purpose = text(body["purpose"], "立案缘由")
@@ -53,10 +53,10 @@ def _required_evidence(desk, case):
     """, case)
 
 
-def _judge(desk, actor, case):
+def _judge(desk, actor, case, at):
     opener = desk.member(case["opened_by"])
-    actor.independent(opener["organization"])
-    actor.independent(desk.shop(case["shop"])["organization"])
+    relations.assert_independent(desk, actor, opener["organization"], at, case["shop"])
+    relations.assert_independent(desk, actor, desk.shop(case["shop"])["organization"], at, case["shop"])
 
 
 def _normalized_decisions(body):
@@ -83,13 +83,13 @@ def _normalized_decisions(body):
 def rule_case(desk, actor, at, body):
     fields(body, ("id", "decisions"))
     case = load(desk, actor, body["id"])
-    _judge(desk, actor, case)
     normalized = _normalized_decisions(body["decisions"])
     stamp = fingerprint(normalized)
     old = desk.row("SELECT * FROM case_rulings WHERE case_id=?", case["id"])
     if old is not None:
         require(old["decided_by"] == actor.id and old["digest"] == stamp, "conflict", "裁决已经另行办理")
         return {"id": case["id"], "digest": stamp, "replayed": True}
+    _judge(desk, actor, case, at)
     require(case["status"] == "open" and at >= case["opened"], "state", "案件当前不可裁决")
     current_rule = rules.latest(desk, at)
     require(current_rule["revision"] == case["policy"], "stale", "审查规则已更新，请先更新案件依据")
@@ -118,7 +118,7 @@ def refresh(desk, actor, at, body):
     fields(body, ("id", "previous"))
     case = load(desk, actor, body["id"])
     require(case["status"] == "open" and at >= case["opened"], "state", "案件不可更新")
-    actor.independent(desk.shop(case["shop"])["organization"])
+    relations.assert_independent(desk, actor, desk.shop(case["shop"])["organization"], at, case["shop"])
     snapshot = _required_evidence(desk, case["id"])
     require(sha(body["previous"], "案件证据摘要") == fingerprint(snapshot), "conflict", "案件依据已由其他人更新")
     current_rule = rules.latest(desk, at)
@@ -136,7 +136,7 @@ def refresh(desk, actor, at, body):
 def dismiss(desk, actor, at, body):
     fields(body, ("id", "reason"))
     case = load(desk, actor, body["id"])
-    actor.independent(desk.shop(case["shop"])["organization"])
+    relations.assert_independent(desk, actor, desk.shop(case["shop"])["organization"], at, case["shop"])
     reason = text(body["reason"], "撤案依据")
     require(case["status"] == "open" and at >= case["opened"], "state", "案件已经收口")
     desk.change("UPDATE cases SET status='dismissed',closed=? WHERE id=?", at, case["id"])

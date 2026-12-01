@@ -6,7 +6,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import appeals, assess, audit, cases, evidence, feeds, intake, notices, packet, publication, reconcile, regression, report, reweight, rules
+from . import appeals, assess, audit, cases, evidence, feeds, intake, notices, packet, publication, reconcile, regression, relations, report, reweight, rules
 from .contract import Rejected, encode, number, read, require
 from .ledger import Desk, ROLES, add_member, add_shop, disable_member
 
@@ -16,6 +16,8 @@ MUTATIONS = {
     "close-stream": ({"admin"}, feeds.close),
     "rotate-stream": ({"admin"}, feeds.rotate),
     "receive-source": ({"intake"}, feeds.receive),
+    "register-relation": ({"admin"}, relations.register),
+    "correct-relation": ({"admin"}, relations.correct),
     "request-reweight": ({"investigator"}, reweight.request),
     "commit-reweight": ({"auditor"}, reweight.commit),
     "cancel-reweight": ({"investigator"}, reweight.cancel),
@@ -79,6 +81,13 @@ READS = {
     "audit-segment": ({"auditor"}, audit.segment),
     "verify-shop": ({"auditor"}, audit.verify_shop),
     "review-basis": ({"auditor"}, audit.review_basis),
+    "relation": ({"admin", "auditor"}, relations.show),
+    "relations": ({"admin", "auditor"}, relations.relations_page),
+    "independence-check": ({"admin", "auditor", "investigator", "adjudicator", "intake"},
+                           relations.check),
+    "independent-members": ({"admin", "auditor", "investigator", "adjudicator"},
+                            relations.independent_members),
+    "relation-impact": ({"admin", "auditor", "investigator", "adjudicator"}, relations.impact),
 }
 SOURCE_COMMANDS = {"make-source-key": feeds.make_key, "seal-source": feeds.seal}
 OFFLINE = {"verify-score": publication.verify, "verify-segment": audit.verify_segment, "verify-notice": notices.verify, "verify-packet": packet.verify}

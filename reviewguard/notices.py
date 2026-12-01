@@ -1,7 +1,7 @@
 """按实际发布的评分变化生成商家可核对的处置通知。"""
 import json
 
-from . import effects, publication
+from . import effects, publication, relations
 from .contract import array, encode, fields, fingerprint, key, number, require, sha
 
 
@@ -37,7 +37,7 @@ def issue(desk, actor, at, body):
     fields(body, ("id", "publication", "expected"))
     id_value = key(body["id"], "通知")
     current = publication._get(desk, actor, body["publication"])
-    actor.independent(desk.shop(current["shop"])["organization"])
+    relations.assert_independent(desk, actor, desk.shop(current["shop"])["organization"], at, current["shop"])
     require(at >= current["recorded"], "time", "发通知不能早于原发布")
     require(sha(body["expected"], "发布摘要") == current["digest"], "integrity", "通知没有引用实际的发布")
     former = desk.find("SELECT * FROM releases WHERE digest=?", (current["prior"],), "前次发布") if current["prior"] else None
@@ -64,9 +64,10 @@ def _load(desk, actor, id_value):
 def acknowledge(desk, actor, at, body):
     fields(body, ("id", "digest"))
     notice = _load(desk, actor, body["id"])
-    require(actor.shop == notice["shop"] and actor.organization == desk.shop(notice["shop"])["organization"],
-            "scope", "通知须由对应商家经办确认接收")
     require(sha(body["digest"], "通知摘要") == notice["digest"], "integrity", "通知不是实际交付版本")
+    require(actor.shop == notice["shop"]
+            and actor.organization == desk.shop(notice["shop"])["organization"],
+            "scope", "通知须由对应商家经办确认接收")
     require(at >= notice["made"], "time", "确认接收不应早于发送")
     require(fingerprint(json.loads(notice["body"])) == notice["digest"], "integrity", "通知档案与摘要不符")
     previous = desk.scalar("SELECT at FROM acknowledgments WHERE notice=? AND recipient=?", notice["id"], actor.id)

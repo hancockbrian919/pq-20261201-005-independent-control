@@ -1,7 +1,7 @@
 """从权重变化生成有版本和可离线核对的评分发布件。"""
 import json
 
-from . import effects
+from . import effects, relations
 from .contract import array, encode, fields, fingerprint, key, number, require, score, sha
 
 
@@ -36,7 +36,7 @@ def issue(desk, actor, at, body):
     id_value = key(body["id"], "发布编号")
     shop = desk.shop(body["shop"])
     actor.scope(shop["id"])
-    actor.independent(shop["organization"])
+    relations.assert_independent(desk, actor, shop["organization"], at, shop["id"])
     cursor = number(body["cursor"], "评分游标", 1)
     prior = sha(body["previous"], "前次发布摘要") if body["previous"] is not None else None
     _bound(desk, shop["id"], cursor)

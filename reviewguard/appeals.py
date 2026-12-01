@@ -1,7 +1,7 @@
 """独立核查对评分排除的申诉并更正实际贡献。"""
 import json
 
-from . import assess, cases, effects, rules
+from . import assess, cases, effects, relations, rules
 from .contract import choice, encode, fields, fingerprint, key, number, require, sha, text
 
 
@@ -41,9 +41,6 @@ def decide(desk, actor, at, body):
     fields(body, ("id", "original", "action", "basis"))
     appeal, case = _load(desk, actor, body["id"])
     source = desk.find("SELECT * FROM case_rulings WHERE case_id=?", (case["id"],), "原裁决")
-    for id_value in (case["opened_by"], source["decided_by"], appeal["opened_by"]):
-        actor.independent(desk.member(id_value)["organization"])
-    actor.independent(desk.shop(case["shop"])["organization"])
     require(sha(body["original"], "原裁决摘要") == source["digest"], "integrity", "申诉未引用实际原裁决")
     action = choice(body["action"], ("reinstate", "uphold"), "申诉决定")
     basis = text(body["basis"], "复核依据")
@@ -51,6 +48,9 @@ def decide(desk, actor, at, body):
         require((appeal["decision"], appeal["decided_by"], appeal["basis"]) == (action, actor.id, basis),
                 "conflict", "申诉已有其他处理结果")
         return {"id": appeal["id"], "decision": action, "replayed": True}
+    for id_value in (case["opened_by"], source["decided_by"], appeal["opened_by"]):
+        relations.assert_independent(desk, actor, desk.member(id_value)["organization"], at, case["shop"])
+    relations.assert_independent(desk, actor, desk.shop(case["shop"])["organization"], at, case["shop"])
     require(at >= appeal["opened"], "time", "复核不能早于申诉")
     assessment_id = None
     if action == "reinstate":

@@ -6,7 +6,7 @@ import os
 import stat
 from pathlib import Path
 
-from . import intake
+from . import intake, relations
 from .contract import array, choice, encode, fields, fingerprint, key, number, require, sha
 
 
@@ -66,7 +66,7 @@ def register(desk, actor, at, body):
     shop = body["shop"]
     if shop is not None:
         owner = desk.shop(shop)
-        require(owner["organization"] != member["organization"], "independence", "来源组织须独立于商家")
+        relations.assert_independent(desk, actor, owner["organization"], at, shop)
     require(member["shop"] is None or member["shop"] == shop, "scope", "经办不能登记本范围外的来源")
     commitment = sha(body["commitment"], "凭据承诺")
     require(not desk.scalar("SELECT 1 FROM source_streams WHERE id=?", name), "duplicate", "来源编号已登记")

@@ -1,14 +1,14 @@
 """复核规则调整的评分影响，在证据未变化时按核准范围落实。"""
 import json
 
-from . import assess, effects, publication, rules
+from . import assess, effects, publication, relations, rules
 from .contract import encode, fields, fingerprint, key, keys, number, require, sha
 
 
-def _shop(desk, actor, raw):
+def _shop(desk, actor, raw, at):
     shop = desk.shop(raw)
     actor.scope(shop["id"])
-    actor.independent(shop["organization"])
+    relations.assert_independent(desk, actor, shop["organization"], at, shop["id"])
     return shop["id"]
 
 
@@ -55,7 +55,7 @@ def _proposal(desk, actor, at, shop, subset):
 
 def preview(desk, actor, at, body):
     fields(body, ("shop",), ("reviews",))
-    shop = _shop(desk, actor, body["shop"])
+    shop = _shop(desk, actor, body["shop"], at)
     ids = keys(body["reviews"], "重核范围", 1) if "reviews" in body else None
     result = _proposal(desk, actor, at, shop, ids)
     return {**result, "digest": fingerprint(result)}
@@ -81,21 +81,21 @@ def request(desk, actor, at, body):
     return {"id": id_value, "state": "requested", "digest": stamp, "replayed": False}
 
 
-def _load(desk, actor, raw):
+def _load(desk, actor, raw, at):
     row = desk.find("SELECT * FROM reweights WHERE id=?", (key(raw, "重核计划"),), "重核计划")
-    _shop(desk, actor, row["shop"])
+    _shop(desk, actor, row["shop"], at)
     return row
 
 
 def commit(desk, actor, at, body):
     fields(body, ("id", "expected"))
-    plan = _load(desk, actor, body["id"])
+    plan = _load(desk, actor, body["id"], at)
     require(sha(body["expected"], "计划摘要") == plan["digest"], "conflict", "重核计划摘要不符")
     if plan["state"] == "applied":
         require(plan["applied_by"] == actor.id, "conflict", "计划已由另一位经办完成")
         return {"id": plan["id"], "state": "applied", "replayed": True}
     require(plan["state"] == "requested" and at >= plan["requested"], "state", "该重核计划不能落实")
-    actor.independent(desk.member(plan["actor"])["organization"])
+    relations.assert_independent(desk, actor, desk.member(plan["actor"])["organization"], at, plan["shop"])
     previous = json.loads(plan["body"])
     require(fingerprint(previous) == plan["digest"], "integrity", "存档计划内容不符")
     current = _proposal(desk, actor, at, plan["shop"], previous["subset"])
@@ -112,7 +112,7 @@ def commit(desk, actor, at, body):
 
 def cancel(desk, actor, at, body):
     fields(body, ("id", "expected"))
-    plan = _load(desk, actor, body["id"])
+    plan = _load(desk, actor, body["id"], at)
     require(actor.id == plan["actor"], "permissions", "只允许原申请人终止尚未应用的计划")
     require(sha(body["expected"], "计划摘要") == plan["digest"], "conflict", "计划摘要不一致")
     require(plan["state"] == "requested" and at >= plan["requested"], "state", "计划不能终止")
@@ -121,17 +121,17 @@ def cancel(desk, actor, at, body):
     return {"id": plan["id"], "state": "cancelled"}
 
 
-def show(desk, actor, _at, body):
+def show(desk, actor, at, body):
     fields(body, ("id",))
-    row = _load(desk, actor, body["id"])
+    row = _load(desk, actor, body["id"], at)
     data = json.loads(row["body"])
     require(fingerprint(data) == row["digest"], "integrity", "重核计划记录被修改")
     return {**{name: row[name] for name in ("id", "actor", "requested", "completed", "state", "digest")}, "plan": data}
 
 
-def page(desk, actor, _at, body):
+def page(desk, actor, at, body):
     fields(body, ("shop",), ("after", "limit"))
-    shop = _shop(desk, actor, body["shop"])
+    shop = _shop(desk, actor, body["shop"], at)
     after = key(body["after"], "计划游标") if "after" in body else ""
     limit = number(body.get("limit", 30), "页长", 1, 100)
     results = desk.rows("""

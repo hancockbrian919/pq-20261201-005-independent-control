@@ -1,7 +1,7 @@
 """受理本地履约凭据和评价，限制跨商家、跨订单双重记账。"""
 import json
 
-from . import assess, effects, rules
+from . import assess, effects, relations, rules
 from .contract import array, choice, encode, fields, fingerprint, key, number, require, text
 
 
@@ -10,7 +10,7 @@ def delivery(desk, actor, at, body):
     id_value = key(body["id"], "消费凭据")
     shop = desk.shop(body["shop"])
     actor.scope(shop["id"])
-    actor.independent(shop["organization"])
+    relations.assert_independent(desk, actor, shop["organization"], at, shop["id"], body["service"])
     fact = {
         "shop": shop["id"], "customer": key(body["customer"], "消费者代号"),
         "service": key(body["service"], "服务代号"), "completed": number(body["completed"], "履约时刻", 0, at),
@@ -51,7 +51,7 @@ def _validate_purchase(desk, review, rule):
 def _receive(desk, actor, at, review, rule):
     actor.scope(review["shop"])
     merchant = desk.shop(review["shop"])
-    actor.independent(merchant["organization"])
+    relations.assert_independent(desk, actor, merchant["organization"], at, review["shop"], review["service"])
     stamp = fingerprint(review)
     existing = desk.row("SELECT * FROM reviews WHERE id=?", review["id"])
     if existing:
@@ -115,7 +115,8 @@ def correct_delivery(desk, actor, at, body):
     delivery_id = key(body["delivery"], "履约凭据")
     item = desk.find("SELECT * FROM deliveries WHERE id=?", (delivery_id,), "履约凭据")
     actor.scope(item["shop"])
-    actor.independent(desk.shop(item["shop"])["organization"])
+    relations.assert_independent(desk, actor, desk.shop(item["shop"])["organization"], at,
+                                 item["shop"], item["service"])
     state = choice(body["state"], ("revoked", "confirmed"), "履约事实")
     reason = text(body["reason"], "更正依据")
     snapshot = {"delivery": delivery_id, "state": state, "reason": reason}

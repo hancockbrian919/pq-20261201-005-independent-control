@@ -129,7 +129,32 @@ CREATE TABLE acknowledgments (
 CREATE TABLE journal (
     seq INTEGER PRIMARY KEY, prior TEXT NOT NULL, record TEXT NOT NULL, digest TEXT NOT NULL
 );
-PRAGMA user_version=1;
+CREATE TABLE organization_relations (
+    id TEXT NOT NULL, version INTEGER NOT NULL, supersedes INTEGER,
+    organization_a TEXT NOT NULL, organization_b TEXT NOT NULL, relation TEXT NOT NULL,
+    shop TEXT, services TEXT NOT NULL, effective_from INTEGER NOT NULL,
+    effective_until INTEGER, state TEXT NOT NULL, recorded INTEGER NOT NULL,
+    registered_by TEXT NOT NULL REFERENCES members(id), basis TEXT NOT NULL,
+    body TEXT NOT NULL, digest TEXT NOT NULL,
+    PRIMARY KEY(id,version), UNIQUE(id, digest)
+);
+CREATE INDEX relations_pairs ON organization_relations(organization_a,organization_b,effective_from);
+CREATE INDEX relations_shop ON organization_relations(shop,state);
+PRAGMA user_version=2;
+"""
+MIGRATION_1_2 = """
+CREATE TABLE organization_relations (
+    id TEXT NOT NULL, version INTEGER NOT NULL, supersedes INTEGER,
+    organization_a TEXT NOT NULL, organization_b TEXT NOT NULL, relation TEXT NOT NULL,
+    shop TEXT, services TEXT NOT NULL, effective_from INTEGER NOT NULL,
+    effective_until INTEGER, state TEXT NOT NULL, recorded INTEGER NOT NULL,
+    registered_by TEXT NOT NULL REFERENCES members(id), basis TEXT NOT NULL,
+    body TEXT NOT NULL, digest TEXT NOT NULL,
+    PRIMARY KEY(id,version), UNIQUE(id, digest)
+);
+CREATE INDEX relations_pairs ON organization_relations(organization_a,organization_b,effective_from);
+CREATE INDEX relations_shop ON organization_relations(shop,state);
+PRAGMA user_version=2;
 """
 
 
@@ -142,9 +167,6 @@ class Actor:
 
     def scope(self, shop):
         require(self.shop is None or self.shop == shop, "scope", "该经办不具有对应商家权限")
-
-    def independent(self, organization):
-        require(self.organization != organization, "independence", "该事项需由独立组织办理")
 
 
 class Desk:
@@ -176,7 +198,12 @@ class Desk:
         try:
             self.db.execute("PRAGMA foreign_keys=ON")
             self.db.execute("PRAGMA journal_mode=WAL")
-            require(self.scalar("PRAGMA user_version") == 1, "storage", "审查库版本不受支持")
+            version = self.scalar("PRAGMA user_version")
+            require(version in (1, 2), "storage", "审查库版本不受支持")
+            if version == 1:
+                self.db.execute("BEGIN IMMEDIATE")
+                self.db.executescript(MIGRATION_1_2)
+                self.db.commit()
         except BaseException:
             self.db.close()
             raise
